@@ -705,6 +705,9 @@ const TRANSLATIONS = {
     soLoading: "⏳ Chargement de la tendance saisonnière…",
     soError: (m) => `Tendance saisonnière indisponible : ${m}`,
     soOffline: "📴 Hors connexion — tendance saisonnière non chargée.",
+    pdfSoTitle: (s) => `Saison ${s} — tendance`,
+    thSoMonth: "Mois", thSoTemp: "Température", thSoDelta: "Écart", thSoAgree: "Scénarios d'accord", thSoSnow: "Chutes de neige",
+    pdfSoNormal: (d) => `Normale = climat de référence du modèle saisonnier, et non la moyenne des 20 saisons ci-dessus. Tendance consultée le ${d}.`,
     soNote: "Tendance probabiliste : modèle ECMWF SEAS5 via Open-Meteo, maille d'environ 36 km, non corrigée localement. Elle indique un écart probable à la normale, pas une date ni une quantité de neige. Mise à jour chaque mois.",
     compassDirs: ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSO","SO","OSO","O","ONO","NO","NNO"],
     shareBtn: "🔗 Copier le lien",
@@ -881,6 +884,9 @@ const TRANSLATIONS = {
     soLoading: "⏳ Loading the seasonal outlook…",
     soError: (m) => `Seasonal outlook unavailable: ${m}`,
     soOffline: "📴 Offline — seasonal outlook not loaded.",
+    pdfSoTitle: (s) => `Season ${s} — outlook`,
+    thSoMonth: "Month", thSoTemp: "Temperature", thSoDelta: "Departure", thSoAgree: "Scenarios agreeing", thSoSnow: "Snowfall",
+    pdfSoNormal: (d) => `Normal = the seasonal model's reference climate, not the average of the 20 seasons above. Outlook retrieved on ${d}.`,
     soNote: "Probabilistic outlook: ECMWF SEAS5 model via Open-Meteo, grid of about 36 km, not corrected locally. It shows a likely departure from normal, not a date or an amount of snow. Updated every month.",
     compassDirs: ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"],
     shareBtn: "🔗 Copy link",
@@ -1187,32 +1193,74 @@ function soAgreement(s, i){
   return Math.round(100 * v.filter(x => Math.sign(x) === sign).length / v.length);
 }
 
-async function loadSeasonOutlook(){
+function loadSeasonOutlook(){
   const key = soKey();
-  if(seasonOutlook && seasonOutlook.key === key && seasonOutlook.state !== "error"){ renderSeasonOutlook(); return; }
+  if(seasonOutlook && seasonOutlook.key === key && seasonOutlook.state === "loading") return seasonOutlook.promise;
+  if(seasonOutlook && seasonOutlook.key === key && seasonOutlook.state === "ok"){ renderSeasonOutlook(); return Promise.resolve(); }
   try{
     const c = JSON.parse(safeGet("neige-so") || "null");
-    if(c && c.key === key && Date.now() - c.at < SO_TTL){ seasonOutlook = { key, state:"ok", data:c.data }; renderSeasonOutlook(); return; }
+    if(c && c.key === key && Date.now() - c.at < SO_TTL){ seasonOutlook = { key, state:"ok", data:c.data, at:c.at }; renderSeasonOutlook(); return Promise.resolve(); }
   }catch(e){}
-  seasonOutlook = { key, state:"loading" };
-  renderSeasonOutlook();
   const elev = (currentCity.elevation !== null && currentCity.elevation !== undefined && !isNaN(currentCity.elevation))
     ? `&elevation=${currentCity.elevation}` : "";
   const url = `${SEASONAL_API}?latitude=${currentCity.lat}&longitude=${currentCity.lon}${elev}`
     + `&monthly=${Object.values(SO_VARS).join(",")}&timezone=auto`;
-  try{
-    const res = await fetch(url);
-    const j = await res.json().catch(() => ({}));
-    if(!res.ok || j.error) throw new Error(j.reason || `HTTP ${res.status}`);
-    if(!j.monthly || !Array.isArray(j.monthly.time)) throw new Error("no monthly data");
-    if(soKey() !== key) return;
-    seasonOutlook = { key, state:"ok", data:j.monthly };
-    safeSet("neige-so", JSON.stringify({ key, at:Date.now(), data:j.monthly }));
-  }catch(err){
-    if(soKey() !== key) return;
-    seasonOutlook = { key, state:"error", error: navigator.onLine === false ? null : err.message };
-  }
+  const promise = (async () => {
+    try{
+      const res = await fetch(url);
+      const j = await res.json().catch(() => ({}));
+      if(!res.ok || j.error) throw new Error(j.reason || `HTTP ${res.status}`);
+      if(!j.monthly || !Array.isArray(j.monthly.time)) throw new Error("no monthly data");
+      if(soKey() !== key) return;
+      const at = Date.now();
+      seasonOutlook = { key, state:"ok", data:j.monthly, at };
+      safeSet("neige-so", JSON.stringify({ key, at, data:j.monthly }));
+    }catch(err){
+      if(soKey() !== key) return;
+      seasonOutlook = { key, state:"error", error: navigator.onLine === false ? null : err.message };
+    }
+    renderSeasonOutlook();
+  })();
+  seasonOutlook = { key, state:"loading", promise };
   renderSeasonOutlook();
+  return promise;
+}
+
+// Lignes mois par mois, communes au panneau et à la fiche PDF : { mo, temp:{cls,word,delta,agree}, snow:{…} }
+function soRows(){
+  const so = seasonOutlook;
+  if(!so || so.state !== "ok" || so.key !== soKey()) return null;
+  const m = so.data;
+  const tS = soSeries(m, SO_VARS.temp), sS = soSeries(m, SO_VARS.snow), nS = soSeries(m, SO_VARS.snowMean);
+  const idx = m.time.map((d, i) => ({ d, i, mo: parseInt(d.slice(5, 7), 10) - 1 })).filter(x => SO_MONTHS.includes(x.mo));
+  if(!idx.length || (!tS && !sS)) return null;
+  const y0 = parseInt(idx[0].d.slice(0, 4), 10);
+  const rows = idx.map(({ i, mo }) => {
+    let temp = null, snow = null;
+    if(tS && tS.mean[i] !== null){
+      const a = tS.mean[i];
+      const cls = a >= SO_TEMP_NEUTRAL ? "so-warm" : a <= -SO_TEMP_NEUTRAL ? "so-cold" : "";
+      temp = { cls, word: cls === "so-warm" ? t("soWarm") : cls === "so-cold" ? t("soCold") : t("soNormal"),
+        delta: (a >= 0 ? "+" : "−") + fmtNum(Math.abs(tempUnit === "F" ? a * 1.8 : a), 1) + " " + unitSuffix(),
+        agree: cls ? soAgreement(tS, i) : null };
+    }
+    if(sS && sS.mean[i] !== null){
+      const a = sS.mean[i];
+      const normal = nS && nS.mean[i] !== null ? nS.mean[i] - a : null;
+      if(normal !== null && normal < SO_SNOW_MIN_CM) snow = { cls:"", word:t("soNA"), delta:"", agree:null };
+      else{
+        const rel = normal ? a / normal : null;
+        const more = rel !== null ? rel >= SO_SNOW_NEUTRAL : a > 0;
+        const less = rel !== null ? rel <= -SO_SNOW_NEUTRAL : a < 0;
+        const cls = more ? "so-more" : less ? "so-less" : "";
+        snow = { cls, word: more ? t("soMore") : less ? t("soLess") : t("soNormal"),
+          delta: rel !== null ? `${rel >= 0 ? "+" : "−"}${fmtNum(Math.abs(rel * 100), 0)} %` : "",
+          agree: cls ? soAgreement(sS, i) : null };
+      }
+    }
+    return { mo, temp, snow };
+  });
+  return { seasonYear: idx[0].mo >= 7 ? y0 : y0 - 1, rows, at: so.at || Date.now() };
 }
 
 function renderSeasonOutlook(){
@@ -1225,48 +1273,16 @@ function renderSeasonOutlook(){
     el.innerHTML = `<div class="so-status">${so.error ? escapeHtml(t("soError", so.error)) : t("soOffline")}</div>`;
     return;
   }
-  const m = so.data;
-  const tS = soSeries(m, SO_VARS.temp), sS = soSeries(m, SO_VARS.snow), nS = soSeries(m, SO_VARS.snowMean);
-  const idx = m.time.map((d, i) => ({ d, i, mo: parseInt(d.slice(5, 7), 10) - 1 })).filter(x => SO_MONTHS.includes(x.mo));
-  if(!idx.length || (!tS && !sS)){ el.innerHTML = ""; return; }
-  const y0 = parseInt(idx[0].d.slice(0, 4), 10);
-  const seasonYear = idx[0].mo >= 7 ? y0 : y0 - 1;
-  const agreeTxt = p => p === null ? "" : `<small>${t("soAgree", p)}</small>`;
-
-  const cells = idx.map(({ i, mo }) => {
-    let tCell = `<div class="so-pill">—</div>`;
-    if(tS && tS.mean[i] !== null){
-      const a = tS.mean[i];
-      const cls = a >= SO_TEMP_NEUTRAL ? "so-warm" : a <= -SO_TEMP_NEUTRAL ? "so-cold" : "";
-      const word = cls === "so-warm" ? t("soWarm") : cls === "so-cold" ? t("soCold") : t("soNormal");
-      const delta = (a >= 0 ? "+" : "−") + fmtNum(Math.abs(tempUnit === "F" ? a * 1.8 : a), 1) + " " + unitSuffix();
-      tCell = `<div class="so-pill ${cls}">${word} · ${delta}${cls ? agreeTxt(soAgreement(tS, i)) : ""}</div>`;
-    }
-    let sCell = `<div class="so-pill">—</div>`;
-    if(sS && sS.mean[i] !== null){
-      const a = sS.mean[i];
-      const normal = nS && nS.mean[i] !== null ? nS.mean[i] - a : null;
-      if(normal !== null && normal < SO_SNOW_MIN_CM){
-        sCell = `<div class="so-pill">${t("soNA")}</div>`;
-      }else{
-        const rel = normal ? a / normal : null;
-        const more = rel !== null ? rel >= SO_SNOW_NEUTRAL : a > 0;
-        const less = rel !== null ? rel <= -SO_SNOW_NEUTRAL : a < 0;
-        const cls = more ? "so-more" : less ? "so-less" : "";
-        const word = more ? t("soMore") : less ? t("soLess") : t("soNormal");
-        const delta = rel !== null ? ` · ${rel >= 0 ? "+" : "−"}${fmtNum(Math.abs(rel * 100), 0)} %` : "";
-        sCell = `<div class="so-pill ${cls}">${word}${delta}${cls ? agreeTxt(soAgreement(sS, i)) : ""}</div>`;
-      }
-    }
-    return `<div class="so-month">${t("months")[mo]}</div>${tCell}${sCell}`;
-  }).join("");
-
+  const r = soRows();
+  if(!r){ el.innerHTML = ""; return; }
+  const pill = c => !c ? `<div class="so-pill">—</div>`
+    : `<div class="so-pill ${c.cls}">${c.word}${c.delta ? " · " + c.delta : ""}${c.agree !== null ? `<small>${t("soAgree", c.agree)}</small>` : ""}</div>`;
   el.innerHTML = `
-    <div class="bulletin-header">${t("soTitle", seasonLabel(seasonYear))}</div>
+    <div class="bulletin-header">${t("soTitle", seasonLabel(r.seasonYear))}</div>
     <div class="bulletin-summary">${t("soIntro")}</div>
     <div class="so-grid">
       <div class="so-h">${t("soColMonth")}</div><div class="so-h">${t("soColTemp")}</div><div class="so-h">${t("soColSnow")}</div>
-      ${cells}
+      ${r.rows.map(x => `<div class="so-month">${t("months")[x.mo]}</div>${pill(x.temp)}${pill(x.snow)}`).join("")}
     </div>
     <div class="so-note">${t("soNote")}</div>`;
 }
@@ -2563,8 +2579,30 @@ function buildPdfSheet(seasons, modelElevation, startYear, endYear, com){
         <thead><tr><th>${t("thSeason")}</th><th>${t("thFirst")}</th><th>${t("thMax")}</th><th>${t("thLast")}</th><th class="num">${t("thDuration")}</th><th class="num">${t("thGround")}</th><th class="num">${t("thTotal")}</th><th>${t("thSource")}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
+      ${pdfOutlookHtml()}
       ${foot}
     </section>`;
+}
+
+function pdfOutlookHtml(){
+  const r = soRows();
+  if(!r) return "";
+  const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
+  const pct = c => c && c.agree !== null ? `${c.agree} %` : "—";
+  const body = r.rows.map(x => `
+    <tr>
+      <td><b>${cap(t("months")[x.mo])}</b></td>
+      <td>${x.temp ? escapeHtml(x.temp.word) : "—"}</td><td class="num"><b>${x.temp ? x.temp.delta : "—"}</b></td><td class="num src">${pct(x.temp)}</td>
+      <td>${x.snow ? escapeHtml(x.snow.word) : "—"}</td><td class="num"><b>${x.snow && x.snow.delta ? x.snow.delta : "—"}</b></td><td class="num src">${pct(x.snow)}</td>
+    </tr>`).join("");
+  const d = new Date(r.at).toLocaleDateString(loc(), { day:"numeric", month:"long", year:"numeric" });
+  return `
+      <h2>${escapeHtml(t("pdfSoTitle", seasonLabel(r.seasonYear)))}</h2>
+      <table class="pdf-table">
+        <thead><tr><th>${t("thSoMonth")}</th><th>${t("thSoTemp")}</th><th class="num">${t("thSoDelta")}</th><th class="num">${t("thSoAgree")}</th><th>${t("thSoSnow")}</th><th class="num">${t("thSoDelta")}</th><th class="num">${t("thSoAgree")}</th></tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+      <div class="pdf-note">${escapeHtml(t("soNote"))}<br>${escapeHtml(t("pdfSoNormal", d))}</div>`;
 }
 
 let pdfBusy = false;
@@ -2592,6 +2630,7 @@ async function generatePdfSheet(){
     if(missingDays > allDates.length * 0.05) throw new Error(t("pdfIncompleteData", missingDays));
     const seasons = computeSeasons(raw, startYear, endYear);
     if(!seasons.some(s => s.nDays)) throw new Error("no data");
+    try{ await Promise.race([loadSeasonOutlook(), sleep(15000)]); }catch(e){}
     buildPdfSheet(seasons, modelElevation, startYear, endYear, await comP);
     st.textContent = t("pdfBuilding");
     await renderPdfFromSheet(startYear, endYear);
@@ -2754,6 +2793,10 @@ async function renderPdfFromSheet(startYear, endYear){
           });
           y += rh;
         });
+      } else if(el.classList.contains("pdf-note")){
+        const fs = 7.5 * PT; y += 6 * CP;
+        lines(el).flatMap(par => wrap(par, `${fs}px ${MONO}`, W)).forEach(l => {
+          c.font = `${fs}px ${MONO}`; c.fillStyle = "#5b6b7c"; c.fillText(l, X0, y + fs); y += fs * 1.5; });
       } else if(el.classList.contains("pdf-foot")){
         const fs = 7 * PT, fl = el.querySelector(".fl"), fr = el.querySelector(".fr");
         const LWf = W * 0.60, RW = W * 0.36;
