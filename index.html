@@ -347,6 +347,18 @@
   .bulletin-alert-neige{ border-color:rgba(255,200,87,.45); color:#ffe2a3; background:rgba(255,200,87,.08); }
   .bulletin-alert-gel{ border-color:rgba(72,202,228,.4); color:#a8e8f7; background:rgba(72,202,228,.08); }
   .bulletin-alert-pluie{ border-color:rgba(76,127,168,.5); color:#b9d3ea; background:rgba(76,127,168,.12); }
+  .so-grid{ display:grid; grid-template-columns:auto 1fr 1fr; gap:6px 10px; margin-top:14px; align-items:stretch; }
+  .so-h{ font-family:'IBM Plex Mono', monospace; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--text-lo); }
+  .so-month{ font-size:14px; align-self:center; text-transform:capitalize; }
+  .so-pill{ font-family:'IBM Plex Mono', monospace; font-size:12.5px; line-height:1.35; padding:7px 10px;
+    border-radius:10px; border:1px solid var(--hairline); background:rgba(255,255,255,0.02); }
+  .so-pill small{ display:block; font-size:11px; color:var(--text-lo); }
+  .so-warm{ border-color:rgba(231,111,81,.5); color:#f4b39f; background:rgba(231,111,81,.1); }
+  .so-cold{ border-color:rgba(72,202,228,.45); color:#a8e8f7; background:rgba(72,202,228,.08); }
+  .so-more{ border-color:rgba(255,200,87,.45); color:#ffe2a3; background:rgba(255,200,87,.08); }
+  .so-less{ border-color:rgba(131,160,184,.4); color:var(--text-lo); background:rgba(131,160,184,.08); }
+  .so-note{ font-size:12px; line-height:1.5; color:var(--text-lo); margin-top:14px; max-width:75ch; }
+  .so-status{ font-family:'IBM Plex Mono', monospace; font-size:12.5px; color:var(--text-lo); }
   .bulletin-alert-vent{ border-color:rgba(131,160,184,.4); color:var(--text-lo); background:rgba(131,160,184,.1); }
 
   .features-panel{ margin-top:22px; }
@@ -566,6 +578,8 @@ html.fef73-locked #fef73-lock{display:flex;position:fixed;inset:0;z-index:214748
 
   <div class="bulletin" id="bulletin-period"></div>
 
+  <div class="bulletin" id="season-outlook"></div>
+
   <div class="cards" id="cards"></div>
 
   <div class="features-panel" id="features-panel"></div>
@@ -682,6 +696,16 @@ const TRANSLATIONS = {
     period7: "7 jours", period30: "30 jours", period90: "3 mois", period365: "1 an", periodCustom: "Personnalisé",
     dateFrom: "Du", dateTo: "Au",
     months: ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"],
+    soTitle: (s) => `❄️ Saison ${s} — tendance`,
+    soIntro: "Écart attendu par rapport à la normale, mois par mois (prévision saisonnière).",
+    soColMonth: "Mois", soColTemp: "Température", soColSnow: "Chutes de neige",
+    soWarm: "plus doux", soCold: "plus froid", soNormal: "proche normale",
+    soMore: "plus de neige", soLess: "moins de neige", soNA: "peu de neige en temps normal",
+    soAgree: (p) => `${p} % des scénarios`,
+    soLoading: "⏳ Chargement de la tendance saisonnière…",
+    soError: (m) => `Tendance saisonnière indisponible : ${m}`,
+    soOffline: "📴 Hors connexion — tendance saisonnière non chargée.",
+    soNote: "Tendance probabiliste : modèle ECMWF SEAS5 via Open-Meteo, maille d'environ 36 km, non corrigée localement. Elle indique un écart probable à la normale, pas une date ni une quantité de neige. Mise à jour chaque mois.",
     compassDirs: ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSO","SO","OSO","O","ONO","NO","NNO"],
     shareBtn: "🔗 Copier le lien",
     shareCopied: "✓ Lien copié",
@@ -848,6 +872,16 @@ const TRANSLATIONS = {
     period7: "7 days", period30: "30 days", period90: "3 months", period365: "1 year", periodCustom: "Custom",
     dateFrom: "From", dateTo: "To",
     months: ["January","February","March","April","May","June","July","August","September","October","November","December"],
+    soTitle: (s) => `❄️ Season ${s} — outlook`,
+    soIntro: "Expected departure from normal, month by month (seasonal forecast).",
+    soColMonth: "Month", soColTemp: "Temperature", soColSnow: "Snowfall",
+    soWarm: "milder", soCold: "colder", soNormal: "near normal",
+    soMore: "more snow", soLess: "less snow", soNA: "little snow in a normal year",
+    soAgree: (p) => `${p}% of scenarios`,
+    soLoading: "⏳ Loading the seasonal outlook…",
+    soError: (m) => `Seasonal outlook unavailable: ${m}`,
+    soOffline: "📴 Offline — seasonal outlook not loaded.",
+    soNote: "Probabilistic outlook: ECMWF SEAS5 model via Open-Meteo, grid of about 36 km, not corrected locally. It shows a likely departure from normal, not a date or an amount of snow. Updated every month.",
     compassDirs: ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"],
     shareBtn: "🔗 Copy link",
     shareCopied: "✓ Link copied",
@@ -1113,10 +1147,128 @@ function rerender(){
   const { rows, start, end, useMeasuredDepth, useMeasuredFreezing } = lastRender;
   renderChart(rows, useMeasuredDepth, useMeasuredFreezing);
   renderStats(rows, start, end, useMeasuredDepth, useMeasuredFreezing);
+  renderSeasonOutlook();
   if(lastRender.updatedAt) document.getElementById("updated-at").textContent =
     t("updatedAt", lastRender.updatedAt.toLocaleTimeString(loc(), {hour:"2-digit", minute:"2-digit"}))
     + (lastRender.cachedDays ? " · " + t("cachedDays", lastRender.cachedDays) : "")
     + (lastRender.offlineMissing ? " · " + t("offlineNote", lastRender.offlineMissing) : "");
+}
+
+// ---------- Tendance saisonnière (ECMWF SEAS5 via Open-Meteo, sans clé API) ----------
+// Une requête par lieu + altitude, gardée 24 h dans le téléphone. On n'affiche que des écarts à la normale du modèle.
+const SEASONAL_API = "https://seasonal-api.open-meteo.com/v1/seasonal";
+const SO_VARS = { temp:"temperature_2m_anomaly", snow:"snowfall_anomaly", snowMean:"snowfall_mean" };
+const SO_MONTHS = [10, 11, 0, 1, 2, 3]; // novembre → avril (0-11)
+const SO_TEMP_NEUTRAL = 0.5;  // °C — écart en dessous duquel on parle de « proche normale »
+const SO_SNOW_NEUTRAL = 0.15; // ±15 % de la normale
+const SO_SNOW_MIN_CM = 2;     // cm/mois — normale trop faible pour interpréter l'écart
+const SO_TTL = 24 * 3600 * 1000;
+let seasonOutlook = null; // { key, state:"loading"|"ok"|"error", data, error }
+
+function soKey(){ return `${Number(currentCity.lat).toFixed(3)},${Number(currentCity.lon).toFixed(3)},${currentCity.elevation ?? ""}`; }
+
+// Moyenne d'ensemble : variable directe, ou moyenne des membres (…_member01, …) avec leur accord de signe
+function soSeries(monthly, base){
+  if(Array.isArray(monthly[base])) return { mean: monthly[base], members: null };
+  const keys = Object.keys(monthly).filter(k => k.startsWith(base + "_member"));
+  if(!keys.length) return null;
+  const members = keys.map(k => monthly[k]);
+  const mean = monthly.time.map((_, i) => {
+    const v = members.map(m => m[i]).filter(x => x !== null && x !== undefined);
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  });
+  return { mean, members };
+}
+function soAgreement(s, i){
+  if(!s || !s.members || s.mean[i] === null) return null;
+  const v = s.members.map(m => m[i]).filter(x => x !== null && x !== undefined);
+  if(!v.length || s.mean[i] === 0) return null;
+  const sign = Math.sign(s.mean[i]);
+  return Math.round(100 * v.filter(x => Math.sign(x) === sign).length / v.length);
+}
+
+async function loadSeasonOutlook(){
+  const key = soKey();
+  if(seasonOutlook && seasonOutlook.key === key && seasonOutlook.state !== "error"){ renderSeasonOutlook(); return; }
+  try{
+    const c = JSON.parse(safeGet("neige-so") || "null");
+    if(c && c.key === key && Date.now() - c.at < SO_TTL){ seasonOutlook = { key, state:"ok", data:c.data }; renderSeasonOutlook(); return; }
+  }catch(e){}
+  seasonOutlook = { key, state:"loading" };
+  renderSeasonOutlook();
+  const elev = (currentCity.elevation !== null && currentCity.elevation !== undefined && !isNaN(currentCity.elevation))
+    ? `&elevation=${currentCity.elevation}` : "";
+  const url = `${SEASONAL_API}?latitude=${currentCity.lat}&longitude=${currentCity.lon}${elev}`
+    + `&monthly=${Object.values(SO_VARS).join(",")}&timezone=auto`;
+  try{
+    const res = await fetch(url);
+    const j = await res.json().catch(() => ({}));
+    if(!res.ok || j.error) throw new Error(j.reason || `HTTP ${res.status}`);
+    if(!j.monthly || !Array.isArray(j.monthly.time)) throw new Error("no monthly data");
+    if(soKey() !== key) return;
+    seasonOutlook = { key, state:"ok", data:j.monthly };
+    safeSet("neige-so", JSON.stringify({ key, at:Date.now(), data:j.monthly }));
+  }catch(err){
+    if(soKey() !== key) return;
+    seasonOutlook = { key, state:"error", error: navigator.onLine === false ? null : err.message };
+  }
+  renderSeasonOutlook();
+}
+
+function renderSeasonOutlook(){
+  const el = document.getElementById("season-outlook");
+  if(!el) return;
+  const so = seasonOutlook;
+  if(!so){ el.innerHTML = ""; return; }
+  if(so.state === "loading"){ el.innerHTML = `<div class="so-status">${t("soLoading")}</div>`; return; }
+  if(so.state === "error"){
+    el.innerHTML = `<div class="so-status">${so.error ? escapeHtml(t("soError", so.error)) : t("soOffline")}</div>`;
+    return;
+  }
+  const m = so.data;
+  const tS = soSeries(m, SO_VARS.temp), sS = soSeries(m, SO_VARS.snow), nS = soSeries(m, SO_VARS.snowMean);
+  const idx = m.time.map((d, i) => ({ d, i, mo: parseInt(d.slice(5, 7), 10) - 1 })).filter(x => SO_MONTHS.includes(x.mo));
+  if(!idx.length || (!tS && !sS)){ el.innerHTML = ""; return; }
+  const y0 = parseInt(idx[0].d.slice(0, 4), 10);
+  const seasonYear = idx[0].mo >= 7 ? y0 : y0 - 1;
+  const agreeTxt = p => p === null ? "" : `<small>${t("soAgree", p)}</small>`;
+
+  const cells = idx.map(({ i, mo }) => {
+    let tCell = `<div class="so-pill">—</div>`;
+    if(tS && tS.mean[i] !== null){
+      const a = tS.mean[i];
+      const cls = a >= SO_TEMP_NEUTRAL ? "so-warm" : a <= -SO_TEMP_NEUTRAL ? "so-cold" : "";
+      const word = cls === "so-warm" ? t("soWarm") : cls === "so-cold" ? t("soCold") : t("soNormal");
+      const delta = (a >= 0 ? "+" : "−") + fmtNum(Math.abs(tempUnit === "F" ? a * 1.8 : a), 1) + " " + unitSuffix();
+      tCell = `<div class="so-pill ${cls}">${word} · ${delta}${cls ? agreeTxt(soAgreement(tS, i)) : ""}</div>`;
+    }
+    let sCell = `<div class="so-pill">—</div>`;
+    if(sS && sS.mean[i] !== null){
+      const a = sS.mean[i];
+      const normal = nS && nS.mean[i] !== null ? nS.mean[i] - a : null;
+      if(normal !== null && normal < SO_SNOW_MIN_CM){
+        sCell = `<div class="so-pill">${t("soNA")}</div>`;
+      }else{
+        const rel = normal ? a / normal : null;
+        const more = rel !== null ? rel >= SO_SNOW_NEUTRAL : a > 0;
+        const less = rel !== null ? rel <= -SO_SNOW_NEUTRAL : a < 0;
+        const cls = more ? "so-more" : less ? "so-less" : "";
+        const word = more ? t("soMore") : less ? t("soLess") : t("soNormal");
+        const delta = rel !== null ? ` · ${rel >= 0 ? "+" : "−"}${fmtNum(Math.abs(rel * 100), 0)} %` : "";
+        sCell = `<div class="so-pill ${cls}">${word}${delta}${cls ? agreeTxt(soAgreement(sS, i)) : ""}</div>`;
+      }
+    }
+    return `<div class="so-month">${t("months")[mo]}</div>${tCell}${sCell}`;
+  }).join("");
+
+  el.innerHTML = `
+    <div class="bulletin-header">${t("soTitle", seasonLabel(seasonYear))}</div>
+    <div class="bulletin-summary">${t("soIntro")}</div>
+    <div class="so-grid">
+      <div class="so-h">${t("soColMonth")}</div><div class="so-h">${t("soColTemp")}</div><div class="so-h">${t("soColSnow")}</div>
+      ${cells}
+    </div>
+    <div class="so-note">${t("soNote")}</div>`;
 }
 
 // ---------- Geocoding search ----------
@@ -1837,6 +1989,7 @@ async function loadAndRender(){
     setTimeout(refreshCacheInfo, 500);
     rerender();
     syncUrl();
+    loadSeasonOutlook();
 
   }catch(err){
     if(myId !== requestId) return;

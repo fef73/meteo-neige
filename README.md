@@ -38,6 +38,13 @@ Site : https://fef73.github.io/meteo-neige/ — accessible aussi depuis le lance
   - 🌧️ pluie : jours avec ≥ 1 mm de précipitations sans neige (le manteau neigeux a pu être lessivé) ;
   - ℹ️ aucun jour de neige : invitation à préciser l'altitude d'une station.
 
+## Tendance de la saison
+
+- Panneau **« Saison AAAA-AA — tendance »** sous le bulletin : pour chaque mois de novembre à avril, écart attendu à la normale pour la **température** (plus doux / proche normale / plus froid, en °C ou °F) et les **chutes de neige** (en % de la normale).
+- Source : prévision saisonnière ECMWF SEAS5 via `seasonal-api.open-meteo.com` (gratuite, sans clé API), mise à jour chaque mois.
+- Seuls des écarts sont affichés, jamais des centimètres prévus : maille d'environ 36 km, non corrigée localement. Quand le modèle fournit ses scénarios, la part de scénarios d'accord est indiquée.
+- Une requête par lieu et altitude, gardée 24 h dans le téléphone.
+
 ## Cartes
 
 - Neige au sol restante en fin de période (et sa source).
