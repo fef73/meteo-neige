@@ -706,6 +706,7 @@ const TRANSLATIONS = {
     soError: (m) => `Tendance saisonnière indisponible : ${m}`,
     soOffline: "📴 Hors connexion — tendance saisonnière non chargée.",
     pdfSoTitle: (s) => `Saison ${s} — tendance`,
+    pdfAsOf: (d) => `situation au ${d}`,
     thSoMonth: "Mois", thSoTemp: "Température", thSoDelta: "Écart", thSoAgree: "Scénarios d'accord", thSoSnow: "Chutes de neige",
     pdfSoNormal: (d) => `Normale = climat de référence du modèle saisonnier, et non la moyenne des 20 saisons ci-dessus. Tendance consultée le ${d}.`,
     soNote: "Tendance probabiliste : modèle ECMWF SEAS5 via Open-Meteo, maille d'environ 36 km, non corrigée localement. Elle indique un écart probable à la normale, pas une date ni une quantité de neige. Mise à jour chaque mois.",
@@ -885,6 +886,7 @@ const TRANSLATIONS = {
     soError: (m) => `Seasonal outlook unavailable: ${m}`,
     soOffline: "📴 Offline — seasonal outlook not loaded.",
     pdfSoTitle: (s) => `Season ${s} — outlook`,
+    pdfAsOf: (d) => `as of ${d}`,
     thSoMonth: "Month", thSoTemp: "Temperature", thSoDelta: "Departure", thSoAgree: "Scenarios agreeing", thSoSnow: "Snowfall",
     pdfSoNormal: (d) => `Normal = the seasonal model's reference climate, not the average of the 20 seasons above. Outlook retrieved on ${d}.`,
     soNote: "Probabilistic outlook: ECMWF SEAS5 model via Open-Meteo, grid of about 36 km, not corrected locally. It shows a likely departure from normal, not a date or an amount of snow. Updated every month.",
@@ -2387,10 +2389,11 @@ function fmtPdfDate(iso){
   return new Date(iso + "T00:00:00Z").toLocaleDateString(loc(), { day:"numeric", month:"short", year:"2-digit", timeZone:"UTC" });
 }
 
-function computeSeasons(raw, startYear, endYear){
+function computeSeasons(raw, startYear, endYear, until){
   const out = [];
   for(let y = startYear; y < endYear; y++){
-    const days = datesBetween(`${y}-08-01`, `${y + 1}-07-31`);
+    const sEnd = `${y + 1}-07-31`;
+    const days = datesBetween(`${y}-08-01`, until && until < sEnd ? until : sEnd);
     const avail = days.filter(d => raw[d] && raw[d].snow !== null && raw[d].snow !== undefined);
     const depthN = avail.filter(d => raw[d].depth !== null && raw[d].depth !== undefined).length;
     // Neige au sol : toujours le modèle degré-jour (chutes à l'altitude choisie moins la fonte). La hauteur ERA5-Land n'est pas corrigée de l'altitude
@@ -2431,11 +2434,12 @@ function starPath(cx, cy, r){
   return p + "Z";
 }
 
-function buildSeasonChartSvg(seasons){
-  const W = 720, rowH = 25, top = 26, L = 62, plotW = 372, nbX = L + plotW + 10, barX = L + 434, barW = 104, cumX = barX + barW + 8, cumW = W - cumX - 2;
-  const H = top + seasons.length * rowH + 8;
+function buildSeasonChartSvg(seasons, current){
+  const W = 720, rowH = current ? 24 : 25, top = 26, L = 62, plotW = 372, nbX = L + plotW + 10, barX = L + 434, barW = 104, cumX = barX + barW + 8, cumW = W - cumX - 2;
+  const rowsAll = current ? [current, ...[...seasons].reverse()] : [...seasons].reverse();
+  const H = top + rowsAll.length * rowH + 8;
   const x = off => L + Math.max(0, Math.min(365, off)) / 365 * plotW;
-  const maxCm = Math.max(1, ...seasons.map(s => s.max ? s.max.cm : 0));
+  const maxCm = Math.max(1, ...rowsAll.map(s => s.max ? s.max.cm : 0));
   const maxGround = Math.max(1, ...seasons.map(s => s.ground));
   const maxTotal = Math.max(1, ...seasons.map(s => s.snowTotal));
   const withFirst = seasons.filter(s => s.first), withLast = seasons.filter(s => s.last);
@@ -2460,9 +2464,18 @@ function buildSeasonChartSvg(seasons){
 
 
   // Saisons, la plus récente en haut
-  [...seasons].reverse().forEach((s, i) => {
+  rowsAll.forEach((s, i) => {
     const cy = top + i * rowH + rowH / 2;
-    if(i % 2 === 0) g += `<rect x="0" y="${cy - rowH / 2}" width="${W}" height="${rowH}" fill="#f4f7fa"/>`;
+    if(s.current){
+      // Saison en cours : fond doré, partie à venir grisée, repère « situation au … »
+      const xt = x(seasonOffset(s.asOf, s.y)), lbl = escapeHtml(t("pdfAsOf",
+        new Date(s.asOf + "T00:00:00Z").toLocaleDateString(loc(), { day:"numeric", month:"short", timeZone:"UTC" })));
+      g += `<rect x="0" y="${cy - rowH / 2}" width="${W}" height="${rowH}" fill="#fff4dc"/>`;
+      g += `<rect x="${xt}" y="${cy - rowH / 2 + 2}" width="${Math.max(0, x(365) - xt)}" height="${rowH - 4}" fill="#e3e9ef" opacity=".45"/>`;
+      g += `<line x1="${xt}" y1="${cy - rowH / 2 + 1}" x2="${xt}" y2="${cy + rowH / 2 - 1}" stroke="#e76f51" stroke-width="1.6"/>`;
+      const right = xt < x(250);
+      g += `<text x="${right ? xt + 5 : xt - 5}" y="${cy + 3.2}" text-anchor="${right ? "start" : "end"}" font-size="8.5" font-style="italic" fill="#b4492e">${lbl}</text>`;
+    } else if(i % 2 === 0) g += `<rect x="0" y="${cy - rowH / 2}" width="${W}" height="${rowH}" fill="#f4f7fa"/>`;
     g += `<text x="${L - 8}" y="${cy + 3.5}" text-anchor="end" font-size="10" font-weight="600" fill="#14202e">${s.label}${s.incomplete ? "*" : ""}</text>`;
     // Un point par jour de chute (≥ PDF_SNOW_CM), taille selon la hauteur ; étoile = plus forte chute
     (s.snowDays || []).forEach(dd => {
@@ -2473,7 +2486,7 @@ function buildSeasonChartSvg(seasons){
       g += `<path d="${starPath(xm, cy, r)}" fill="#f0a500" stroke="#b37a00" stroke-width=".6"/>`;
       g += `<text x="${xm}" y="${cy - r - 1.5}" text-anchor="middle" font-size="7.5" font-weight="600" fill="#8a5d00">${fmtNum(s.max.cm, 0)}</text>`;
     }
-    if(!s.first){
+    if(!s.first && !s.current){
       g += `<text x="${x(365) - 2}" y="${cy + 3.5}" text-anchor="end" font-size="9" font-style="italic" fill="#8796a5">${escapeHtml(t("pdfNoSnow", PDF_FIRST_CM))}</text>`;
     }
     g += `<text x="${nbX + 14}" y="${cy + 3.5}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#2f7fb5">${(s.snowDays || []).length}</text>`;
@@ -2494,7 +2507,7 @@ function buildSeasonChartSvg(seasons){
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="IBM Plex Mono, monospace">${g}</svg>`;
 }
 
-function buildPdfSheet(seasons, modelElevation, startYear, endYear, com){
+function buildPdfSheet(seasons, modelElevation, startYear, endYear, com, current){
   const ok = seasons.filter(s => s.nDays);
   const withFirst = ok.filter(s => s.first);
   const offs = (arr, k) => arr.map(s => seasonOffset(s[k].date, s.y));
@@ -2560,7 +2573,7 @@ function buildPdfSheet(seasons, modelElevation, startYear, endYear, com){
     <section class="pdf-page">
       ${head}
       <h2>${escapeHtml(t("pdfChartTitle"))}</h2>
-      ${buildSeasonChartSvg(seasons)}
+      ${buildSeasonChartSvg(seasons, current)}
       <div class="pdf-legend">
         <span><i class="dot" style="background:#2f7fb5"></i>${escapeHtml(t("pdfLegFirst"))}</span>
         <span><i class="star">★</i>${escapeHtml(t("pdfLegMax"))}</span>
@@ -2620,7 +2633,8 @@ async function generatePdfSheet(){
     const { startYear, endYear, start, end } = pdfSeasonRange();
     const elevationParam = (currentCity.elevation !== null && currentCity.elevation !== undefined && !isNaN(currentCity.elevation))
       ? `&elevation=${currentCity.elevation}` : "";
-    const allDates = datesBetween(start, end);
+    const lim = isoDate(todayMinusLag()), hasCur = lim >= `${endYear}-08-01`;
+    const allDates = datesBetween(start, hasCur ? lim : end);
     const comP = communeInfo(currentCity);
     const { raw, modelElevation } = await fetchRawDays(allDates, elevationParam,
       (p, waitS) => { btn.textContent = st.textContent = waitS ? t("pdfWait", waitS) : t("pdfLoading", Math.round(p * 100)); },
@@ -2629,9 +2643,11 @@ async function generatePdfSheet(){
     const missingDays = allDates.filter(d => !raw[d]).length;
     if(missingDays > allDates.length * 0.05) throw new Error(t("pdfIncompleteData", missingDays));
     const seasons = computeSeasons(raw, startYear, endYear);
+    let current = hasCur ? computeSeasons(raw, endYear, endYear + 1, lim)[0] : null;
+    if(current && current.nDays) Object.assign(current, { current:true, asOf:lim, incomplete:false }); else current = null;
     if(!seasons.some(s => s.nDays)) throw new Error("no data");
     try{ await Promise.race([loadSeasonOutlook(), sleep(15000)]); }catch(e){}
-    buildPdfSheet(seasons, modelElevation, startYear, endYear, await comP);
+    buildPdfSheet(seasons, modelElevation, startYear, endYear, await comP, current);
     st.textContent = t("pdfBuilding");
     await renderPdfFromSheet(startYear, endYear);
     st.textContent = "";
