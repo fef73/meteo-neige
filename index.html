@@ -2474,7 +2474,13 @@ function buildSeasonChartSvg(seasons, current){
       g += `<rect x="${xt}" y="${cy - rowH / 2 + 2}" width="${Math.max(0, x(365) - xt)}" height="${rowH - 4}" fill="#e3e9ef" opacity=".45"/>`;
       g += `<line x1="${xt}" y1="${cy - rowH / 2 + 1}" x2="${xt}" y2="${cy + rowH / 2 - 1}" stroke="#e76f51" stroke-width="1.6"/>`;
       const right = xt < x(250);
-      g += `<text x="${right ? xt + 5 : xt - 5}" y="${cy + 3.2}" text-anchor="${right ? "start" : "end"}" font-size="8.5" font-style="italic" fill="#b4492e">${lbl}</text>`;
+      let tx = right ? xt + 5 : xt - 5;
+      if(s.max){
+        const xm = x(seasonOffset(s.max.date, s.y)), rm = 4 + 6 * Math.sqrt(s.max.cm / maxCm) + 3;
+        if(right && xm + rm > tx && xm - rm < tx + 90) tx = xm + rm;
+        if(!right && xm - rm < tx && xm + rm > tx - 90) tx = xm - rm;
+      }
+      g += `<text x="${tx}" y="${cy + 3.2}" text-anchor="${right ? "start" : "end"}" font-size="8.5" font-style="italic" fill="#b4492e">${lbl}</text>`;
     } else if(i % 2 === 0) g += `<rect x="0" y="${cy - rowH / 2}" width="${W}" height="${rowH}" fill="#f4f7fa"/>`;
     g += `<text x="${L - 8}" y="${cy + 3.5}" text-anchor="end" font-size="10" font-weight="600" fill="#14202e">${s.label}${s.incomplete ? "*" : ""}</text>`;
     // Un point par jour de chute (≥ PDF_SNOW_CM), taille selon la hauteur ; étoile = plus forte chute
@@ -2602,17 +2608,20 @@ function pdfOutlookHtml(){
   if(!r) return "";
   const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
   const pct = c => c && c.agree !== null ? `${c.agree} %` : "—";
+  const hasAgree = r.rows.some(x => (x.temp && x.temp.agree !== null) || (x.snow && x.snow.agree !== null));
+  const ag = c => hasAgree ? `<td class="num src">${pct(c)}</td>` : "";
+  const agH = hasAgree ? `<th class="num">${t("thSoAgree")}</th>` : "";
   const body = r.rows.map(x => `
     <tr>
       <td><b>${cap(t("months")[x.mo])}</b></td>
-      <td>${x.temp ? escapeHtml(x.temp.word) : "—"}</td><td class="num"><b>${x.temp ? x.temp.delta : "—"}</b></td><td class="num src">${pct(x.temp)}</td>
-      <td>${x.snow ? escapeHtml(x.snow.word) : "—"}</td><td class="num"><b>${x.snow && x.snow.delta ? x.snow.delta : "—"}</b></td><td class="num src">${pct(x.snow)}</td>
+      <td>${x.temp ? escapeHtml(x.temp.word) : "—"}</td><td class="num"><b>${x.temp ? x.temp.delta : "—"}</b></td>${ag(x.temp)}
+      <td>${x.snow ? escapeHtml(x.snow.word) : "—"}</td><td class="num"><b>${x.snow && x.snow.delta ? x.snow.delta : "—"}</b></td>${ag(x.snow)}
     </tr>`).join("");
   const d = new Date(r.at).toLocaleDateString(loc(), { day:"numeric", month:"long", year:"numeric" });
   return `
       <h2>${escapeHtml(t("pdfSoTitle", seasonLabel(r.seasonYear)))}</h2>
       <table class="pdf-table">
-        <thead><tr><th>${t("thSoMonth")}</th><th>${t("thSoTemp")}</th><th class="num">${t("thSoDelta")}</th><th class="num">${t("thSoAgree")}</th><th>${t("thSoSnow")}</th><th class="num">${t("thSoDelta")}</th><th class="num">${t("thSoAgree")}</th></tr></thead>
+        <thead><tr><th>${t("thSoMonth")}</th><th>${t("thSoTemp")}</th><th class="num">${t("thSoDelta")}</th>${agH}<th>${t("thSoSnow")}</th><th class="num">${t("thSoDelta")}</th>${agH}</tr></thead>
         <tbody>${body}</tbody>
       </table>
       <div class="pdf-note">${escapeHtml(t("soNote"))}<br>${escapeHtml(t("pdfSoNormal", d))}</div>`;
