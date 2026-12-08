@@ -1,3 +1,5 @@
+
+> **Déménagé** : ce site est désormais sur https://comparateur-meteo.fr/meteo-neige/ (source dans fef73/lanceur-meteo). Cette page ne fait que rediriger.
 # Historique des Chutes de Neige pour 1 site
 
 Application météo mono-fichier (HTML/CSS/JS, sans backend) qui retrace, pour une ville ou une station de ski, les chutes de neige quotidiennes et ce qu'il en reste au sol une fois la fonte prise en compte, à partir des archives climatiques [Open-Meteo](https://open-meteo.com/) (ERA5 / ERA5-Land, gratuites, sans clé API).
